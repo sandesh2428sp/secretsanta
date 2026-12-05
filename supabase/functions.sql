@@ -226,7 +226,7 @@ BEGIN
 
   PERFORM pg_advisory_xact_lock(20261225);
 
-  DELETE FROM public.assignments;
+  DELETE FROM public.assignments WHERE id IS NOT NULL;
   GET DIAGNOSTICS v_deleted = ROW_COUNT;
 
   UPDATE public.app_settings
