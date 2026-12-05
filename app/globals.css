@@ -1,0 +1,75 @@
+@import url("https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap");
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-playfair: "Playfair Display", Georgia, serif;
+  --font-plus-jakarta: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #041a12;
+    color: #fdfbf7;
+    font-family: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+  }
+}
+
+/* Custom festive background mesh */
+.bg-christmas-night {
+  background-color: #041a12;
+  background-image:
+    radial-gradient(circle at 15% 15%, rgba(185, 28, 28, 0.22) 0%, transparent 40%),
+    radial-gradient(circle at 85% 20%, rgba(250, 204, 21, 0.14) 0%, transparent 38%),
+    radial-gradient(circle at 50% 80%, rgba(20, 100, 67, 0.45) 0%, transparent 55%),
+    linear-gradient(180deg, #041a12 0%, #08291d 55%, #041a12 100%);
+}
+
+/* Glassmorphism card utility */
+.glass-festive {
+  background: rgba(13, 62, 43, 0.48);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(250, 204, 21, 0.22);
+  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.glass-crimson {
+  background: rgba(127, 29, 29, 0.35);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(252, 165, 165, 0.22);
+  box-shadow: 0 20px 40px -12px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.text-gold-gradient {
+  background: linear-gradient(135deg, #fef08a 0%, #facc15 45%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #041a12;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #146443;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #ca8a04;
+}
