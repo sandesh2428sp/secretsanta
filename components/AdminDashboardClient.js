@@ -31,6 +31,9 @@ export default function AdminDashboardClient({ initialData }) {
   const [notice, setNotice] = useState({ type: "", text: "" });
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetConfirmInput, setResetConfirmInput] = useState("");
+  const [pinnedPairs, setPinnedPairs] = useState([]);
+  const [selectedGiver, setSelectedGiver] = useState("");
+  const [selectedReceiver, setSelectedReceiver] = useState("");
 
   const refreshOverview = async () => {
     const res = await fetch("/api/admin/overview", { cache: "no-store" });
@@ -63,16 +66,35 @@ export default function AdminDashboardClient({ initialData }) {
     }
   };
 
+  const handleAddPinnedPair = () => {
+    if (!selectedGiver || !selectedReceiver || selectedGiver === selectedReceiver) return;
+    setPinnedPairs((prev) => [
+      ...prev,
+      { giver_id: selectedGiver, receiver_id: selectedReceiver },
+    ]);
+    setSelectedGiver("");
+    setSelectedReceiver("");
+  };
+
+  const handleRemovePinnedPair = (giverId) => {
+    setPinnedPairs((prev) => prev.filter((p) => p.giver_id !== giverId));
+  };
+
   const handleGenerateAssignments = async () => {
     setBusyAction("generate");
     setNotice({ type: "", text: "" });
     try {
-      const res = await fetch("/api/admin/assignments/generate", { method: "POST" });
+      const res = await fetch("/api/admin/assignments/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pinnedPairs }),
+      });
       const json = await res.json();
       if (!res.ok) {
         setNotice({ type: "error", text: json.error || "Could not generate assignments." });
         return;
       }
+      setPinnedPairs([]);
       setNotice({ type: "success", text: json.message });
       await refreshOverview();
     } finally {
@@ -281,6 +303,93 @@ export default function AdminDashboardClient({ initialData }) {
 
       {/* 5 Statistics */}
       <DashboardStats stats={statCards} />
+
+      {/* Optional Pre-assign / Pin Pairs */}
+      {!assignmentsGenerated && (data.participants?.length || 0) >= 2 && (
+        <div className="glass-festive rounded-3xl p-6 space-y-4">
+          <div>
+            <h2 className="text-xl sm:text-2xl font-display font-bold text-snow">
+              Pre-assign Secret Santa Pairs (Optional)
+            </h2>
+            <p className="text-xs text-pine-200 mt-0.5">
+              Pin specific Santa → Receiver pairs before generating. Everyone else will be paired randomly.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <select
+              value={selectedGiver}
+              onChange={(e) => setSelectedGiver(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-black/30 border border-white/15 text-sm text-snow focus:outline-none focus:border-gold-400"
+            >
+              <option value="">Select Santa (Giver)...</option>
+              {(data.participants || [])
+                .filter((p) => !pinnedPairs.some((pair) => pair.giver_id === p.id))
+                .map((p) => (
+                  <option key={p.id} value={p.id} className="bg-pine-950 text-snow">
+                    {p.name} ({p.email})
+                  </option>
+                ))}
+            </select>
+
+            <select
+              value={selectedReceiver}
+              onChange={(e) => setSelectedReceiver(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-black/30 border border-white/15 text-sm text-snow focus:outline-none focus:border-gold-400"
+            >
+              <option value="">Select Receiver...</option>
+              {(data.participants || [])
+                .filter(
+                  (p) =>
+                    p.id !== selectedGiver &&
+                    !pinnedPairs.some((pair) => pair.receiver_id === p.id)
+                )
+                .map((p) => (
+                  <option key={p.id} value={p.id} className="bg-pine-950 text-snow">
+                    {p.name} ({p.email})
+                  </option>
+                ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={handleAddPinnedPair}
+              disabled={!selectedGiver || !selectedReceiver || selectedGiver === selectedReceiver}
+              className="w-full px-4 py-2.5 rounded-xl bg-gold-500 hover:bg-gold-400 text-pine-950 text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              + Pin Pair
+            </button>
+          </div>
+
+          {pinnedPairs.length > 0 && (
+            <div className="space-y-2 pt-1">
+              {pinnedPairs.map((pair) => {
+                const giver = (data.participants || []).find((p) => p.id === pair.giver_id);
+                const receiver = (data.participants || []).find((p) => p.id === pair.receiver_id);
+                return (
+                  <div
+                    key={pair.giver_id}
+                    className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-black/25 border border-gold-400/25 text-sm"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 text-snow">
+                      <span className="font-semibold text-gold-300">{giver?.name || "Unknown"}</span>
+                      <ArrowRight className="w-4 h-4 text-pine-300" />
+                      <span className="font-semibold text-snow">{receiver?.name || "Unknown"}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemovePinnedPair(pair.giver_id)}
+                      className="text-xs text-crimson-200 hover:text-crimson-100 font-semibold px-2 py-1 rounded-lg bg-crimson-900/50"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Participants Table */}
       <div className="glass-festive rounded-3xl p-6 space-y-5">

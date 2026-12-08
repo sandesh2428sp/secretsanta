@@ -89,8 +89,9 @@ BEGIN
 END;
 $$;
 
--- Atomic Secret Santa Derangement Assignment Engine
-CREATE OR REPLACE FUNCTION public.generate_secret_santa_assignments()
+-- Atomic Secret Santa Derangement Assignment Engine (supports optional pinned pairs)
+DROP FUNCTION IF EXISTS public.generate_secret_santa_assignments();
+CREATE OR REPLACE FUNCTION public.generate_secret_santa_assignments(p_pinned JSONB DEFAULT '[]'::jsonb)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -98,8 +99,15 @@ SET search_path = public, extensions
 AS $$
 DECLARE
   v_settings public.app_settings%ROWTYPE;
+  v_pinned JSONB := COALESCE(p_pinned, '[]'::jsonb);
+  v_pinned_givers UUID[] := ARRAY[]::UUID[];
+  v_pinned_receivers UUID[] := ARRAY[]::UUID[];
+  v_elem JSONB;
+  v_g UUID;
+  v_r UUID;
   v_givers UUID[];
   v_receivers UUID[];
+  v_total_participants INTEGER;
   v_n INTEGER;
   v_i INTEGER;
   v_j INTEGER;
@@ -113,6 +121,10 @@ BEGIN
   -- Enforce admin check when invoked with anon or user JWT (allow service_role / SQL editor)
   IF COALESCE(auth.role(), '') IN ('anon', 'authenticated') AND NOT public.is_admin(auth.uid()) THEN
     RAISE EXCEPTION 'Forbidden: Admin authorization required';
+  END IF;
+
+  IF jsonb_typeof(v_pinned) <> 'array' THEN
+    RAISE EXCEPTION 'Invalid pinned pairs payload: expected a JSON array.';
   END IF;
 
   -- Prevent concurrent assignment generation
@@ -134,68 +146,118 @@ BEGIN
     RAISE EXCEPTION 'Assignments have already been generated. Reset existing assignments before regenerating.';
   END IF;
 
-  -- Collect participants in randomized cryptographic order
-  SELECT array_agg(id ORDER BY gen_random_uuid())
+  SELECT COUNT(*)::INTEGER INTO v_total_participants FROM public.participants;
+  IF v_total_participants < 2 THEN
+    RAISE EXCEPTION 'At least 2 registered participants are required to generate Secret Santa assignments (currently %).', v_total_participants;
+  END IF;
+
+  -- Validate pinned pairs
+  FOR v_elem IN SELECT * FROM jsonb_array_elements(v_pinned) LOOP
+    v_g := (v_elem->>'giver_id')::UUID;
+    v_r := (v_elem->>'receiver_id')::UUID;
+
+    IF v_g IS NULL OR v_r IS NULL THEN
+      RAISE EXCEPTION 'Each pinned pair must include giver_id and receiver_id.';
+    END IF;
+    IF v_g = v_r THEN
+      RAISE EXCEPTION 'A participant cannot be pinned to themselves.';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.participants WHERE id = v_g)
+       OR NOT EXISTS (SELECT 1 FROM public.participants WHERE id = v_r) THEN
+      RAISE EXCEPTION 'Pinned pair references a participant that does not exist.';
+    END IF;
+    IF v_g = ANY(v_pinned_givers) THEN
+      RAISE EXCEPTION 'Duplicate giver in pinned pairs.';
+    END IF;
+    IF v_r = ANY(v_pinned_receivers) THEN
+      RAISE EXCEPTION 'Duplicate receiver in pinned pairs.';
+    END IF;
+
+    v_pinned_givers := array_append(v_pinned_givers, v_g);
+    v_pinned_receivers := array_append(v_pinned_receivers, v_r);
+  END LOOP;
+
+  -- Collect remaining unassigned givers and receivers in randomized order
+  SELECT COALESCE(array_agg(id ORDER BY gen_random_uuid()), ARRAY[]::UUID[])
   INTO v_givers
-  FROM public.participants;
+  FROM public.participants
+  WHERE NOT (id = ANY(v_pinned_givers));
+
+  SELECT COALESCE(array_agg(id ORDER BY gen_random_uuid()), ARRAY[]::UUID[])
+  INTO v_receivers
+  FROM public.participants
+  WHERE NOT (id = ANY(v_pinned_receivers));
 
   v_n := COALESCE(array_length(v_givers, 1), 0);
 
-  IF v_n < 2 THEN
-    RAISE EXCEPTION 'At least 2 registered participants are required to generate Secret Santa assignments (currently %).', v_n;
+  IF v_n = 1 AND v_givers[1] = v_receivers[1] THEN
+    RAISE EXCEPTION 'Pinned pairs leave 1 unassigned participant who cannot be paired with themselves. Adjust your pinned pairs.';
   END IF;
 
-  -- Rejection sampling with cryptographic Fisher-Yates shuffle for a uniform random derangement
-  WHILE v_attempt < v_max_attempts AND NOT v_is_derangement LOOP
-    v_attempt := v_attempt + 1;
-    v_receivers := v_givers;
+  IF v_n > 0 THEN
+    -- Rejection sampling with cryptographic Fisher-Yates shuffle
+    WHILE v_attempt < v_max_attempts AND NOT v_is_derangement LOOP
+      v_attempt := v_attempt + 1;
 
-    FOR v_i IN REVERSE v_n..2 LOOP
-      v_bytes := gen_random_bytes(4);
-      v_rand_int := (
-        (get_byte(v_bytes, 0)::BIGINT << 24) |
-        (get_byte(v_bytes, 1)::BIGINT << 16) |
-        (get_byte(v_bytes, 2)::BIGINT << 8)  |
-        get_byte(v_bytes, 3)::BIGINT
-      );
-      v_j := (v_rand_int % v_i) + 1;
-      v_tmp := v_receivers[v_i];
-      v_receivers[v_i] := v_receivers[v_j];
-      v_receivers[v_j] := v_tmp;
+      FOR v_i IN REVERSE v_n..2 LOOP
+        v_bytes := gen_random_bytes(4);
+        v_rand_int := (
+          (get_byte(v_bytes, 0)::BIGINT << 24) |
+          (get_byte(v_bytes, 1)::BIGINT << 16) |
+          (get_byte(v_bytes, 2)::BIGINT << 8)  |
+          get_byte(v_bytes, 3)::BIGINT
+        );
+        v_j := (v_rand_int % v_i) + 1;
+        v_tmp := v_receivers[v_i];
+        v_receivers[v_i] := v_receivers[v_j];
+        v_receivers[v_j] := v_tmp;
+      END LOOP;
+
+      v_is_derangement := TRUE;
+      FOR v_i IN 1..v_n LOOP
+        IF v_givers[v_i] = v_receivers[v_i] THEN
+          v_is_derangement := FALSE;
+          EXIT;
+        END IF;
+      END LOOP;
     END LOOP;
 
-    v_is_derangement := TRUE;
+    -- Deterministic repair fallback if rejection sampling misses
+    IF NOT v_is_derangement THEN
+      FOR v_i IN 1..v_n LOOP
+        IF v_givers[v_i] = v_receivers[v_i] THEN
+          FOR v_j IN 1..v_n LOOP
+            IF v_j <> v_i AND v_givers[v_i] <> v_receivers[v_j] AND v_givers[v_j] <> v_receivers[v_i] THEN
+              v_tmp := v_receivers[v_i];
+              v_receivers[v_i] := v_receivers[v_j];
+              v_receivers[v_j] := v_tmp;
+              EXIT;
+            END IF;
+          END LOOP;
+        END IF;
+      END LOOP;
+    END IF;
+
+    -- Verify derangement invariants before inserting
     FOR v_i IN 1..v_n LOOP
       IF v_givers[v_i] = v_receivers[v_i] THEN
-        v_is_derangement := FALSE;
-        EXIT;
-      END IF;
-    END LOOP;
-  END LOOP;
-
-  -- Deterministic fallback guarantee: cyclic shift on randomized order (always valid derangement for n >= 2)
-  IF NOT v_is_derangement THEN
-    v_receivers := v_givers;
-    FOR v_i IN 1..v_n LOOP
-      IF v_i < v_n THEN
-        v_receivers[v_i] := v_givers[v_i + 1];
-      ELSE
-        v_receivers[v_i] := v_givers[1];
+        RAISE EXCEPTION 'Failed to construct a valid Secret Santa derangement.';
       END IF;
     END LOOP;
   END IF;
 
-  -- Verify derangement invariants before inserting
-  FOR v_i IN 1..v_n LOOP
-    IF v_givers[v_i] = v_receivers[v_i] THEN
-      RAISE EXCEPTION 'Failed to construct a valid Secret Santa derangement.';
-    END IF;
-  END LOOP;
+  -- Atomic insert of pinned + remaining assignments
+  IF COALESCE(array_length(v_pinned_givers, 1), 0) > 0 THEN
+    INSERT INTO public.assignments (giver_id, receiver_id, assigned_at)
+    SELECT v_pinned_givers[idx], v_pinned_receivers[idx], NOW()
+    FROM generate_series(1, array_length(v_pinned_givers, 1)) AS idx;
+  END IF;
 
-  -- Atomic insert of all assignments
-  INSERT INTO public.assignments (giver_id, receiver_id, assigned_at)
-  SELECT v_givers[idx], v_receivers[idx], NOW()
-  FROM generate_series(1, v_n) AS idx;
+  IF v_n > 0 THEN
+    INSERT INTO public.assignments (giver_id, receiver_id, assigned_at)
+    SELECT v_givers[idx], v_receivers[idx], NOW()
+    FROM generate_series(1, v_n) AS idx;
+  END IF;
 
   UPDATE public.app_settings
   SET assignments_generated = TRUE,
@@ -204,7 +266,8 @@ BEGIN
 
   RETURN jsonb_build_object(
     'success', TRUE,
-    'total_assigned', v_n,
+    'total_assigned', v_total_participants,
+    'pinned_count', COALESCE(array_length(v_pinned_givers, 1), 0),
     'attempts', v_attempt
   );
 END;
@@ -328,8 +391,8 @@ GRANT EXECUTE ON FUNCTION public.get_public_event_stats() TO anon, authenticated
 REVOKE ALL ON FUNCTION public.get_wheel_participants() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_wheel_participants() TO authenticated, service_role;
 
-REVOKE ALL ON FUNCTION public.generate_secret_santa_assignments() FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.generate_secret_santa_assignments() TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.generate_secret_santa_assignments(JSONB) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.generate_secret_santa_assignments(JSONB) TO authenticated, service_role;
 
 REVOKE ALL ON FUNCTION public.reset_secret_santa_assignments() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.reset_secret_santa_assignments() TO authenticated, service_role;

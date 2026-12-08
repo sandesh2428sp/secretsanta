@@ -578,8 +578,8 @@ GRANT EXECUTE ON FUNCTION public.get_public_event_stats() TO anon, authenticated
 REVOKE ALL ON FUNCTION public.get_wheel_participants() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_wheel_participants() TO authenticated, service_role;
 
-REVOKE ALL ON FUNCTION public.generate_secret_santa_assignments() FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.generate_secret_santa_assignments() TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.generate_secret_santa_assignments(JSONB) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.generate_secret_santa_assignments(JSONB) TO authenticated, service_role;
 
 REVOKE ALL ON FUNCTION public.reset_secret_santa_assignments() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.reset_secret_santa_assignments() TO authenticated, service_role;
